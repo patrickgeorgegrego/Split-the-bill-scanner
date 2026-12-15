@@ -18,15 +18,16 @@ logger = logging.getLogger(__name__)
 
 SAMPLE_BILL: dict[str, Any] = {
     "items": [
-        {"name": "Porotta", "qty": 4, "amount": 6000},
-        {"name": "Paneer Butter Masala", "qty": 1, "amount": 24000},
-        {"name": "Chicken Biryani", "qty": 2, "amount": 56000},
-        {"name": "Masala Chai", "qty": 3, "amount": 9000},
+        {"name": "Chicken Biryani", "qty": 2, "amount": 64000},
+        {"name": "Dal Makhani", "qty": 1, "amount": 26000},
+        {"name": "Garlic Naan", "qty": 3, "amount": 18000},
+        {"name": "Gulab Jamun (2 pc)", "qty": 2, "amount": 18000},
+        {"name": "Mineral Water", "qty": 2, "amount": 8000},
     ],
-    "tax": 4750,
+    "tax": 6700,
     "service": 0,
     "discount": 0,
-    "total": 99750,
+    "total": 140700,
 }
 
 

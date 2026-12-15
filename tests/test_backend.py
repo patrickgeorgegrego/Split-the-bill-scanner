@@ -3,20 +3,14 @@
 from __future__ import annotations
 
 import io
-import sys
 import unittest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT_DIR = Path(__file__).resolve().parents[1]
-APP_DIR = ROOT_DIR / "app"
-if str(APP_DIR) not in sys.path:
-    sys.path.insert(0, str(APP_DIR))
-
-from main import app  # noqa: E402
-from scanner import (  # noqa: E402
+from app.main import app
+from app.scanner import (
     _extract_detailed_rows,
     parse_receipt_rows,
     verify_and_reconcile,
@@ -62,7 +56,7 @@ class BackendTests(unittest.TestCase):
     def test_static_and_health_endpoints(self) -> None:
         root_resp = self.client.get("/")
         self.assertEqual(root_resp.status_code, 200)
-        self.assertIn("SplitBill", root_resp.text)
+        self.assertIn("SplitSnap", root_resp.text)
 
         jsqr_resp = self.client.get("/static/vendor/jsQR.js")
         self.assertEqual(jsqr_resp.status_code, 200)
@@ -159,6 +153,33 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(data["engine"], "sample")
         self.assertTrue(data["is_sample"])
         self.assertGreater(len(data["items"]), 0)
+
+    def test_demo_receipt_scans_with_exact_verified_totals(self) -> None:
+        demo_path = Path(__file__).resolve().parents[1] / "app" / "static" / "demo-receipt.jpg"
+        self.assertTrue(demo_path.exists())
+        resp = self.client.post(
+            "/api/scan",
+            files={"image": ("Spice_Route_Family_Restaurant.jpg", demo_path.read_bytes(), "image/jpeg")},
+            data={"mode": "opencv"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["engine"], "opencv")
+        self.assertFalse(data["is_sample"])
+        self.assertTrue(data["verified"], data.get("verification_note"))
+        self.assertEqual(
+            data["items"],
+            [
+                {"name": "Chicken Biryani", "qty": 2, "amount": 64000},
+                {"name": "Dal Makhani", "qty": 1, "amount": 26000},
+                {"name": "Garlic Naan", "qty": 3, "amount": 18000},
+                {"name": "Gulab Jamun (2 pc)", "qty": 2, "amount": 18000},
+                {"name": "Mineral Water", "qty": 2, "amount": 8000},
+            ],
+        )
+        self.assertEqual(data["tax"], 6700)
+        self.assertEqual(data["subtotal"], 134000)
+        self.assertEqual(data["total"], 140700)
 
     def test_scan_rejects_empty_file(self) -> None:
         resp = self.client.post(

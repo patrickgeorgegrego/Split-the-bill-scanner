@@ -1,6 +1,6 @@
 /**
- * SplitBill frontend state & 5-screen mobile-first controller.
- * Data model & screens match split-bill-mvp.md Sections 5–9.
+ * SplitSnap frontend controller (Neo-Brutalist UI from main + OpenCV/paise/UPI backend).
+ * Keeps all state in browser memory (lost on refresh) and delegates math/UPI to split.js & upi.js.
  */
 (function () {
   "use strict";
@@ -20,7 +20,6 @@
   let nextItemSeq = 1;
   let nextPersonSeq = 1;
 
-  // Core data model matching split-bill-mvp.md Section 6 (all money in integer paise)
   const bill = {
     items: [],
     tax: 0,
@@ -34,9 +33,9 @@
     payeeName: "",
   };
 
-  // Ephemeral UI state (lost on refresh by design)
   const ui = {
     screen: "scan",
+    merchant: "Restaurant Bill",
     selectedFile: null,
     receiptPreviewUrl: "",
     scanBusy: false,
@@ -44,34 +43,38 @@
     isSampleData: false,
     verified: false,
     verificationNote: "",
-    activeAssignItemId: null,
     paid: {},
-    note: "Dinner",
     qrDataUrl: "",
     qrMessage: "",
     showQrFor: {},
   };
 
-  // DOM refs
   const els = {
+    btnBrandHome: document.getElementById("btn-brand-home"),
     engineBadge: document.getElementById("engine-badge"),
+    stepBadge: document.getElementById("step-badge"),
     stepPills: Array.from(document.querySelectorAll(".step-pill")),
     screens: Object.fromEntries(
       SCREENS.map((name) => [name, document.getElementById(`screen-${name}`)])
     ),
+
     receiptDropzone: document.getElementById("receipt-dropzone"),
     receiptFile: document.getElementById("receipt-file"),
     receiptUploadEmpty: document.getElementById("receipt-upload-empty"),
     receiptPreviewWrap: document.getElementById("receipt-preview-wrap"),
     receiptPreviewImg: document.getElementById("receipt-preview-img"),
     receiptFileName: document.getElementById("receipt-file-name"),
-    btnScanReceipt: document.getElementById("btn-scan-receipt"),
+    btnSnapReceipt: document.getElementById("btn-snap-receipt"),
+    btnSnapLabel: document.getElementById("btn-snap-label"),
+    btnUploadGallery: document.getElementById("btn-upload-gallery"),
     btnLoadSample: document.getElementById("btn-load-sample"),
     btnManualEntry: document.getElementById("btn-manual-entry"),
     scanStatus: document.getElementById("scan-status"),
 
-    btnAddItem: document.getElementById("btn-add-item"),
     reviewSampleBanner: document.getElementById("review-sample-banner"),
+    inputMerchant: document.getElementById("input-merchant"),
+    itemsCountHeading: document.getElementById("items-count-heading"),
+    btnAddItem: document.getElementById("btn-add-item"),
     itemsList: document.getElementById("items-list"),
     inputTax: document.getElementById("input-tax"),
     inputService: document.getElementById("input-service"),
@@ -83,29 +86,35 @@
     recMismatchBanner: document.getElementById("rec-mismatch-banner"),
     recMismatchText: document.getElementById("rec-mismatch-text"),
     btnSyncTotal: document.getElementById("btn-sync-total"),
+    btnReviewBack: document.getElementById("btn-review-back"),
+    btnReviewNext: document.getElementById("btn-review-next"),
 
-    btnAddDemoPeople: document.getElementById("btn-add-demo-people"),
     addPersonForm: document.getElementById("add-person-form"),
     inputPersonName: document.getElementById("input-person-name"),
+    btnAddDemoPeople: document.getElementById("btn-add-demo-people"),
     peopleList: document.getElementById("people-list"),
+    btnPeopleBack: document.getElementById("btn-people-back"),
+    btnPeopleNext: document.getElementById("btn-people-next"),
 
-    assignProgress: document.getElementById("assign-progress"),
+    assignProgressPill: document.getElementById("assign-progress-pill"),
     btnSplitAllEqual: document.getElementById("btn-split-all-equal"),
     assignList: document.getElementById("assign-list"),
+    btnAssignBack: document.getElementById("btn-assign-back"),
+    btnAssignNext: document.getElementById("btn-assign-next"),
 
+    settleSummaryMeta: document.getElementById("settle-summary-meta"),
     settleValidation: document.getElementById("settle-validation"),
+    settleTotalBadge: document.getElementById("settle-total-badge"),
+    btnCopySummary: document.getElementById("btn-copy-summary"),
+    copySummaryLabel: document.getElementById("copy-summary-label"),
     qrFile: document.getElementById("qr-file"),
     qrStatus: document.getElementById("qr-status"),
     inputUpiId: document.getElementById("input-upi-id"),
     inputPayeeName: document.getElementById("input-payee-name"),
-    inputUpiNote: document.getElementById("input-upi-note"),
-    settleSummaryMeta: document.getElementById("settle-summary-meta"),
-    settleTotalBadge: document.getElementById("settle-total-badge"),
     settleList: document.getElementById("settle-list"),
-
-    btnPrevStep: document.getElementById("btn-prev-step"),
-    btnNextStep: document.getElementById("btn-next-step"),
-    bottomTotal: document.getElementById("bottom-total"),
+    btnSettleBack: document.getElementById("btn-settle-back"),
+    btnStartNew: document.getElementById("btn-start-new"),
+    btnResetAll: document.getElementById("btn-reset-all"),
   };
 
   function escapeHtml(text) {
@@ -133,7 +142,6 @@
     bindEvents();
     checkHealth();
     syncReviewChargeInputs();
-    els.inputUpiNote.value = ui.note;
     renderAll();
   }
 
@@ -142,32 +150,38 @@
       const resp = await fetch("/api/health");
       if (!resp.ok) throw new Error("Health check failed");
       const data = await resp.json();
-      els.engineBadge.textContent = data.scanner || "OpenCV + RapidOCR";
-      els.engineBadge.className = "badge badge-ok";
+      els.engineBadge.textContent = data.scanner || "OpenCV OCR";
+      els.engineBadge.className = "pill pill-mint";
     } catch {
-      els.engineBadge.textContent = "Backend Offline";
-      els.engineBadge.className = "badge badge-muted";
+      els.engineBadge.textContent = "Offline";
+      els.engineBadge.className = "pill pill-butter";
     }
   }
 
   function bindEvents() {
-    // Stepper & bottom navigation
+    els.btnBrandHome.addEventListener("click", () => goToScreen("scan"));
     els.stepPills.forEach((pill) => {
       pill.addEventListener("click", () => goToScreen(pill.dataset.screen));
     });
-    els.btnPrevStep.addEventListener("click", () => {
-      const idx = SCREENS.indexOf(ui.screen);
-      if (idx > 0) goToScreen(SCREENS[idx - 1]);
-    });
-    els.btnNextStep.addEventListener("click", () => {
-      const idx = SCREENS.indexOf(ui.screen);
-      if (idx < SCREENS.length - 1) goToScreen(SCREENS[idx + 1]);
-    });
 
-    // Screen 1: Scan
+    // Step 1: Scan
+    els.btnSnapReceipt.addEventListener("click", () => {
+      if (ui.scanBusy) return;
+      els.receiptFile.setAttribute("capture", "environment");
+      els.receiptFile.click();
+    });
+    els.btnUploadGallery.addEventListener("click", () => {
+      if (ui.scanBusy) return;
+      els.receiptFile.removeAttribute("capture");
+      els.receiptFile.click();
+    });
     els.receiptFile.addEventListener("change", (e) => {
       const file = e.target.files?.[0];
-      if (file) setSelectedReceiptFile(file);
+      if (file) {
+        setSelectedReceiptFile(file);
+        handleScanUpload(file);
+      }
+      e.target.value = "";
     });
 
     ["dragenter", "dragover"].forEach((evt) => {
@@ -184,26 +198,31 @@
     });
     els.receiptDropzone.addEventListener("drop", (e) => {
       const file = e.dataTransfer?.files?.[0];
-      if (file) setSelectedReceiptFile(file);
+      if (file) {
+        setSelectedReceiptFile(file);
+        handleScanUpload(file);
+      }
     });
 
-    els.btnScanReceipt.addEventListener("click", handleScanClick);
     els.btnLoadSample.addEventListener("click", handleLoadSample);
     els.btnManualEntry.addEventListener("click", () => {
       if (bill.items.length === 0) {
         bill.items.push({ id: makeItemId(), name: "", qty: 1, amount: 0 });
       }
       ui.isSampleData = false;
+      setScanStatus(null);
       goToScreen("review");
     });
 
-    // Screen 2: Review
+    // Step 2: Review
+    els.inputMerchant.addEventListener("input", () => {
+      ui.merchant = els.inputMerchant.value;
+    });
     els.btnAddItem.addEventListener("click", () => {
       const newItem = { id: makeItemId(), name: "", qty: 1, amount: 0 };
       bill.items.push(newItem);
       renderReviewItems();
       updateReviewReconciliation();
-      updateBottomBar();
       const firstInput = els.itemsList.querySelector(
         `[data-item-id="${newItem.id}"] input[data-field="name"]`
       );
@@ -220,7 +239,6 @@
       inputEl.addEventListener("input", () => {
         bill[field] = Math.max(0, rupeesToPaise(inputEl.value));
         updateReviewReconciliation();
-        updateBottomBar();
       });
       inputEl.addEventListener("blur", () => {
         inputEl.value = bill[field] ? paiseToRupeesText(bill[field]) : "";
@@ -232,10 +250,12 @@
       bill.total = Math.max(0, summary.computedTotal);
       els.inputTotal.value = bill.total ? paiseToRupeesText(bill.total) : "";
       updateReviewReconciliation();
-      updateBottomBar();
     });
 
-    // Screen 3: People
+    els.btnReviewBack.addEventListener("click", () => goToScreen("scan"));
+    els.btnReviewNext.addEventListener("click", () => goToScreen("people"));
+
+    // Step 3: People
     els.addPersonForm.addEventListener("submit", (e) => {
       e.preventDefault();
       const name = els.inputPersonName.value.trim();
@@ -244,11 +264,9 @@
       els.inputPersonName.value = "";
       els.inputPersonName.focus();
       renderPeople();
-      updateBottomBar();
     });
-
     els.btnAddDemoPeople.addEventListener("click", () => {
-      const defaults = ["Asha", "Ravi", "Kiran"];
+      const defaults = ["Arjun", "Meera", "Rohan"];
       const existing = new Set(bill.people.map((p) => p.name.toLowerCase()));
       for (const name of defaults) {
         if (!existing.has(name.toLowerCase())) {
@@ -256,24 +274,24 @@
         }
       }
       renderPeople();
-      updateBottomBar();
     });
+    els.btnPeopleBack.addEventListener("click", () => goToScreen("review"));
+    els.btnPeopleNext.addEventListener("click", () => goToScreen("assign"));
 
-    // Screen 4: Assign
+    // Step 4: Assign
     els.btnSplitAllEqual.addEventListener("click", () => {
       if (bill.people.length === 0) return;
       for (const item of bill.items) {
         const values = {};
-        for (const p of bill.people) {
-          values[p.id] = 1;
-        }
+        for (const p of bill.people) values[p.id] = 1;
         bill.splits[item.id] = { mode: "equal", values };
       }
       renderAssign();
-      updateBottomBar();
     });
+    els.btnAssignBack.addEventListener("click", () => goToScreen("people"));
+    els.btnAssignNext.addEventListener("click", () => goToScreen("settle"));
 
-    // Screen 5: Settle
+    // Step 5: Settle
     els.qrFile.addEventListener("change", handleQrUpload);
     els.inputUpiId.addEventListener("input", () => {
       bill.upiId = els.inputUpiId.value.trim();
@@ -283,56 +301,73 @@
       bill.payeeName = els.inputPayeeName.value.trim();
       renderSettleList();
     });
-    els.inputUpiNote.addEventListener("input", () => {
-      ui.note = els.inputUpiNote.value.trim() || "Dinner";
-      renderSettleList();
-    });
+    els.btnCopySummary.addEventListener("click", handleCopySummary);
+    els.btnSettleBack.addEventListener("click", () => goToScreen("assign"));
+    els.btnStartNew.addEventListener("click", resetAll);
+    els.btnResetAll.addEventListener("click", resetAll);
+  }
+
+  function resetAll() {
+    bill.items = [];
+    bill.tax = 0;
+    bill.service = 0;
+    bill.discount = 0;
+    bill.total = 0;
+    bill.people = [];
+    bill.payerId = "";
+    bill.splits = {};
+    bill.upiId = "";
+    bill.payeeName = "";
+
+    ui.merchant = "Restaurant Bill";
+    ui.selectedFile = null;
+    if (ui.receiptPreviewUrl) URL.revokeObjectURL(ui.receiptPreviewUrl);
+    ui.receiptPreviewUrl = "";
+    ui.isSampleData = false;
+    ui.verified = false;
+    ui.verificationNote = "";
+    ui.paid = {};
+    ui.qrDataUrl = "";
+    ui.qrMessage = "";
+    ui.showQrFor = {};
+
+    els.receiptUploadEmpty.classList.remove("hidden");
+    els.receiptPreviewWrap.classList.add("hidden");
+    setScanStatus(null);
+    syncReviewChargeInputs();
+    goToScreen("scan");
   }
 
   function setSelectedReceiptFile(file) {
     ui.selectedFile = file;
-    if (ui.receiptPreviewUrl) {
-      URL.revokeObjectURL(ui.receiptPreviewUrl);
-    }
+    if (ui.receiptPreviewUrl) URL.revokeObjectURL(ui.receiptPreviewUrl);
     ui.receiptPreviewUrl = URL.createObjectURL(file);
     els.receiptPreviewImg.src = ui.receiptPreviewUrl;
     els.receiptFileName.textContent = file.name;
     els.receiptUploadEmpty.classList.add("hidden");
     els.receiptPreviewWrap.classList.remove("hidden");
-    setScanStatus(null);
   }
 
-  async function handleScanClick() {
-    if (!ui.selectedFile) {
-      setScanStatus(
-        "warn",
-        "Pick or take a receipt photo first — or click 'Load Sample Receipt' below."
-      );
-      return;
-    }
-
+  async function handleScanUpload(file) {
     ui.scanBusy = true;
-    els.btnScanReceipt.disabled = true;
-    els.btnScanReceipt.textContent = "Scanning receipt…";
-    setScanStatus("muted", "Uploading receipt and extracting line items…");
+    els.btnSnapReceipt.disabled = true;
+    els.btnSnapLabel.textContent = "Scanning receipt…";
+    setScanStatus("warn", "Running OpenCV + RapidOCR and verifying totals…");
 
     try {
       const formData = new FormData();
-      formData.append("image", ui.selectedFile);
+      formData.append("image", file);
       formData.append("mode", "opencv");
 
       const resp = await fetch("/api/scan", {
         method: "POST",
         body: formData,
       });
-      if (!resp.ok) {
-        throw new Error(`Server responded with ${resp.status}`);
-      }
+      if (!resp.ok) throw new Error(`Server responded with ${resp.status}`);
       const data = await resp.json();
-      applyScannedBill(data);
+      applyScannedBill(data, file.name);
       goToScreen("review");
     } catch (err) {
-      // Fallback to built-in sample bill if backend/network fails completely
       try {
         const sampleResp = await fetch("/api/sample");
         if (sampleResp.ok) {
@@ -340,54 +375,73 @@
           applyScannedBill({
             ...sampleData,
             is_sample: true,
-            notice: `Scan request failed (${err.message}). Loaded sample data so you can continue.`,
+            notice: `Scan failed (${err.message}). Loaded sample data instead.`,
           });
           goToScreen("review");
           return;
         }
       } catch {
-        // Ignore secondary failure and show clear client-side fallback
+        // Ignore secondary failure
       }
       setScanStatus("danger", `Could not scan receipt: ${err.message}`);
     } finally {
       ui.scanBusy = false;
-      els.btnScanReceipt.disabled = false;
-      els.btnScanReceipt.textContent = "Scan Receipt (OpenCV OCR)";
+      els.btnSnapReceipt.disabled = false;
+      els.btnSnapLabel.textContent = "Snap receipt";
     }
   }
 
   async function handleLoadSample() {
+    if (ui.scanBusy) return;
     els.btnLoadSample.disabled = true;
     try {
-      const resp = await fetch("/api/sample");
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      applyScannedBill(data);
-      goToScreen("review");
-    } catch (err) {
-      // Offline client fallback matching split-bill-mvp.md Porotta example
-      applyScannedBill({
-        items: [
-          { name: "Porotta", qty: 4, amount: 6000 },
-          { name: "Paneer Butter Masala", qty: 1, amount: 24000 },
-          { name: "Chicken Biryani", qty: 2, amount: 56000 },
-          { name: "Masala Chai", qty: 3, amount: 9000 },
-        ],
-        tax: 4750,
-        service: 0,
-        discount: 0,
-        total: 99750,
-        engine: "sample",
-        is_sample: true,
-        notice: `Loaded offline sample receipt (${err.message}).`,
+      const imgResp = await fetch("/static/demo-receipt.jpg");
+      if (!imgResp.ok) throw new Error(`HTTP ${imgResp.status}`);
+      const blob = await imgResp.blob();
+      const demoFile = new File([blob], "Spice_Route_Family_Restaurant.jpg", {
+        type: blob.type || "image/jpeg",
       });
+      setSelectedReceiptFile(demoFile);
+      await handleScanUpload(demoFile);
+    } catch (err) {
+      try {
+        const resp = await fetch("/api/sample");
+        if (resp.ok) {
+          const data = await resp.json();
+          applyScannedBill(data, "Spice Route Family Restaurant");
+          goToScreen("review");
+          return;
+        }
+      } catch {
+        // Use built-in fallback below
+      }
+      applyScannedBill(
+        {
+          items: [
+            { name: "Chicken Biryani", qty: 2, amount: 64000 },
+            { name: "Dal Makhani", qty: 1, amount: 26000 },
+            { name: "Garlic Naan", qty: 3, amount: 18000 },
+            { name: "Gulab Jamun (2 pc)", qty: 2, amount: 18000 },
+            { name: "Mineral Water", qty: 2, amount: 8000 },
+          ],
+          tax: 6700,
+          service: 0,
+          discount: 0,
+          total: 140700,
+          engine: "sample",
+          is_sample: true,
+          verified: true,
+          notice: `Loaded offline demo receipt (${err.message}).`,
+        },
+        "Spice Route Family Restaurant"
+      );
       goToScreen("review");
     } finally {
       els.btnLoadSample.disabled = false;
     }
   }
 
-  function applyScannedBill(payload) {
+  function applyScannedBill(payload, fileNameHint) {
     const rawItems = Array.isArray(payload.items) ? payload.items : [];
     bill.items = rawItems.map((it) => ({
       id: makeItemId(),
@@ -400,7 +454,14 @@
     bill.discount = Math.max(0, Math.round(Number(payload.discount) || 0));
     bill.total = Math.max(0, Math.round(Number(payload.total) || 0));
     bill.splits = {};
-    ui.activeAssignItemId = bill.items[0]?.id || null;
+
+    if (fileNameHint) {
+      const clean = fileNameHint.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim();
+      if (clean && !/^media \d+/i.test(clean)) {
+        ui.merchant = clean.slice(0, 40);
+      }
+    }
+
     ui.isSampleData = Boolean(payload.is_sample);
     ui.verified = Boolean(payload.verified);
     ui.verificationNote = String(payload.verification_note || "");
@@ -428,19 +489,21 @@
   function goToScreen(screenName) {
     if (!SCREENS.includes(screenName)) return;
     ui.screen = screenName;
-    els.stepPills.forEach((pill) => {
-      pill.classList.toggle("active", pill.dataset.screen === screenName);
+    const activeIdx = SCREENS.indexOf(screenName);
+    els.stepBadge.textContent = `Step ${activeIdx + 1} of ${SCREENS.length}`;
+
+    els.stepPills.forEach((pill, idx) => {
+      pill.classList.toggle("active", idx === activeIdx);
+      pill.classList.toggle("done", idx < activeIdx);
     });
     for (const name of SCREENS) {
       els.screens[name].classList.toggle("active", name === screenName);
     }
     renderActiveScreen();
-    updateBottomBar();
   }
 
   function renderAll() {
     renderActiveScreen();
-    updateBottomBar();
   }
 
   function renderActiveScreen() {
@@ -457,8 +520,9 @@
     }
   }
 
-  // ---------------- SCREEN 2: REVIEW ----------------
+  // ---------------- STEP 2: REVIEW ----------------
   function syncReviewChargeInputs() {
+    els.inputMerchant.value = ui.merchant;
     els.inputTax.value = bill.tax ? paiseToRupeesText(bill.tax) : "";
     els.inputService.value = bill.service ? paiseToRupeesText(bill.service) : "";
     els.inputDiscount.value = bill.discount ? paiseToRupeesText(bill.discount) : "";
@@ -475,14 +539,16 @@
       els.reviewSampleBanner.className = `banner banner-${ui.scanNotice.tone}`;
       els.reviewSampleBanner.textContent = ui.scanNotice.text;
     } else {
-      els.reviewSampleBanner.className = "banner banner-warn hidden";
+      els.reviewSampleBanner.className = "banner hidden";
       els.reviewSampleBanner.textContent = "";
     }
 
+    els.itemsCountHeading.textContent = `Line items (${bill.items.length})`;
     els.itemsList.innerHTML = "";
+
     if (bill.items.length === 0) {
       els.itemsList.innerHTML =
-        '<p class="hint">No items yet. Tap <strong>+ Add Item</strong> or scan a receipt.</p>';
+        '<p class="lead-text">No items yet. Tap <strong>Add item</strong> or scan a receipt.</p>';
       return;
     }
 
@@ -493,14 +559,16 @@
       row.innerHTML = `
         <input type="text" data-field="name" placeholder="Item name" value="${escapeHtml(item.name)}" aria-label="Item name" />
         <input type="number" data-field="qty" min="1" step="1" inputmode="numeric" value="${item.qty}" aria-label="Quantity" />
-        <input type="number" data-field="amount" min="0" step="0.01" inputmode="decimal" value="${paiseToRupeesText(item.amount)}" aria-label="Line total in rupees" />
-        <button type="button" class="btn-danger-icon" title="Remove item" aria-label="Remove item">×</button>
+        <input type="number" data-field="amount" min="0" step="0.01" inputmode="decimal" value="${paiseToRupeesText(item.amount)}" aria-label="Price" />
+        <button type="button" class="icon-delete-btn" title="Remove item" aria-label="Remove item">
+          <span class="material-symbols-outlined icon-15" aria-hidden="true">delete</span>
+        </button>
       `;
 
       const nameInput = row.querySelector('[data-field="name"]');
       const qtyInput = row.querySelector('[data-field="qty"]');
       const amtInput = row.querySelector('[data-field="amount"]');
-      const delBtn = row.querySelector(".btn-danger-icon");
+      const delBtn = row.querySelector(".icon-delete-btn");
 
       nameInput.addEventListener("input", () => {
         item.name = nameInput.value;
@@ -511,7 +579,6 @@
       amtInput.addEventListener("input", () => {
         item.amount = Math.max(0, rupeesToPaise(amtInput.value));
         updateReviewReconciliation();
-        updateBottomBar();
       });
       amtInput.addEventListener("blur", () => {
         amtInput.value = paiseToRupeesText(item.amount);
@@ -521,7 +588,6 @@
         delete bill.splits[item.id];
         renderReviewItems();
         updateReviewReconciliation();
-        updateBottomBar();
       });
 
       els.itemsList.appendChild(row);
@@ -554,9 +620,13 @@
     }
   }
 
-  // ---------------- SCREEN 3: PEOPLE ----------------
+  // ---------------- STEP 3: PEOPLE ----------------
   function addPerson(name) {
-    const person = { id: makePersonId(), name: name.trim() };
+    const person = {
+      id: makePersonId(),
+      name: name.trim(),
+      colorIdx: bill.people.length,
+    };
     bill.people.push(person);
     if (!bill.payerId) {
       bill.payerId = person.id;
@@ -580,43 +650,46 @@
     els.peopleList.innerHTML = "";
     if (bill.people.length === 0) {
       els.peopleList.innerHTML =
-        '<p class="hint">No people added yet. Add everyone splitting this receipt.</p>';
+        '<p class="lead-text">No people added yet. Add friends above or tap <strong>+ 3 Demo Friends</strong>.</p>';
       return;
     }
 
     for (const person of bill.people) {
       const isPayer = person.id === bill.payerId;
+      const initials = person.name.slice(0, 2).toUpperCase() || "??";
+      const colorClass = `av-${(person.colorIdx ?? 0) % 5}`;
+
       const card = document.createElement("div");
-      card.className = `person-card${isPayer ? " is-payer" : ""}`;
+      card.className = "person-card";
       card.innerHTML = `
-        <div class="person-name-wrap">
-          <span>${escapeHtml(person.name)}</span>
-          ${isPayer ? '<span class="badge badge-ok">Payer</span>' : ""}
+        <div class="person-left">
+          <span class="avatar-circle ${colorClass}">${escapeHtml(initials)}</span>
+          <span class="person-name">${escapeHtml(person.name)}</span>
         </div>
         <div class="person-actions">
-          <button type="button" class="btn btn-small ${isPayer ? "btn-primary" : "btn-ghost"}" data-action="set-payer">
-            ${isPayer ? "Paid Bill ✓" : "Mark as Payer"}
+          <button type="button" class="payer-toggle${isPayer ? " active" : ""}" data-action="set-payer">
+            ${isPayer ? "Payer ✓" : "Set payer"}
           </button>
-          <button type="button" class="btn-danger-icon" title="Remove person" aria-label="Remove ${escapeHtml(person.name)}">×</button>
+          <button type="button" class="icon-delete-btn" title="Remove ${escapeHtml(person.name)}" aria-label="Remove ${escapeHtml(person.name)}">
+            <span class="material-symbols-outlined icon-15" aria-hidden="true">close</span>
+          </button>
         </div>
       `;
 
       card.querySelector('[data-action="set-payer"]').addEventListener("click", () => {
         bill.payerId = person.id;
         renderPeople();
-        updateBottomBar();
       });
-      card.querySelector(".btn-danger-icon").addEventListener("click", () => {
+      card.querySelector(".icon-delete-btn").addEventListener("click", () => {
         removePerson(person.id);
         renderPeople();
-        updateBottomBar();
       });
 
       els.peopleList.appendChild(card);
     }
   }
 
-  // ---------------- SCREEN 4: ASSIGN ----------------
+  // ---------------- STEP 4: ASSIGN ----------------
   function ensureItemSplit(itemId) {
     if (!bill.splits[itemId]) {
       bill.splits[itemId] = { mode: "equal", values: {} };
@@ -655,13 +728,30 @@
     bill.splits[itemId] = { mode: newMode, values: newValues };
   }
 
+  function updateAssignProgressPill(summary) {
+    const invalidCount = bill.items.filter(
+      (it) => !summary.itemAllocations[it.id]?.valid
+    ).length;
+    if (bill.items.length === 0) {
+      els.assignProgressPill.className = "pill pill-butter";
+      els.assignProgressPill.textContent = "No items";
+    } else if (invalidCount > 0) {
+      els.assignProgressPill.className = "pill pill-butter";
+      els.assignProgressPill.textContent = `${invalidCount} item(s) need attention`;
+    } else {
+      els.assignProgressPill.className = "pill pill-mint";
+      els.assignProgressPill.textContent = "All items assigned ✓";
+    }
+  }
+
   function renderAssign() {
     els.assignList.innerHTML = "";
 
     if (bill.items.length === 0) {
-      els.assignProgress.textContent = "Add items on the Review screen first.";
+      els.assignProgressPill.className = "pill pill-butter";
+      els.assignProgressPill.textContent = "No items yet";
       els.assignList.innerHTML =
-        '<button type="button" class="btn btn-secondary" id="jump-to-review">← Go to Review</button>';
+        '<button type="button" class="btn btn-low" id="jump-to-review">← Add items in Review</button>';
       els.assignList
         .querySelector("#jump-to-review")
         .addEventListener("click", () => goToScreen("review"));
@@ -669,9 +759,10 @@
     }
 
     if (bill.people.length === 0) {
-      els.assignProgress.textContent = "Add people on the People screen first.";
+      els.assignProgressPill.className = "pill pill-butter";
+      els.assignProgressPill.textContent = "Add people first";
       els.assignList.innerHTML =
-        '<button type="button" class="btn btn-secondary" id="jump-to-people">← Go to People</button>';
+        '<button type="button" class="btn btn-low" id="jump-to-people">← Add people first</button>';
       els.assignList
         .querySelector("#jump-to-people")
         .addEventListener("click", () => goToScreen("people"));
@@ -679,264 +770,136 @@
     }
 
     const summary = computeBillSplit(bill);
-    const validCount = bill.items.filter((it) => summary.itemAllocations[it.id]?.valid).length;
-    els.assignProgress.textContent = `${validCount} of ${bill.items.length} items ready to split.`;
-
-    if (!ui.activeAssignItemId || !bill.items.some((it) => it.id === ui.activeAssignItemId)) {
-      const firstInvalid = bill.items.find((it) => !summary.itemAllocations[it.id]?.valid);
-      ui.activeAssignItemId = (firstInvalid || bill.items[0]).id;
-    }
+    updateAssignProgressPill(summary);
 
     for (const item of bill.items) {
       const alloc = summary.itemAllocations[item.id];
       const split = ensureItemSplit(item.id);
-      const isOpen = ui.activeAssignItemId === item.id;
 
-      const card = document.createElement("div");
-      card.className = `assign-card${isOpen ? " open" : ""}`;
-
-      const badgeInfo = formatAssignBadge(item, split, alloc);
+      const card = document.createElement("article");
+      card.className = "assign-card";
       card.innerHTML = `
-        <button type="button" class="assign-header" aria-expanded="${isOpen}">
-          <div>
-            <div class="assign-title">${escapeHtml(item.name || "Untitled item")} <span class="assign-meta">× ${item.qty}</span></div>
-            <div class="assign-meta" data-assign-sub="${item.id}">${escapeHtml(badgeInfo.detail)}</div>
-          </div>
-          <div class="assign-right">
-            <strong>${formatINR(item.amount)}</strong>
-            <span class="badge ${badgeInfo.badgeClass}" data-assign-badge="${item.id}">${escapeHtml(badgeInfo.label)}</span>
-          </div>
-        </button>
+        <div class="assign-top">
+          <span class="assign-item-title">${item.qty}× ${escapeHtml(item.name || "Untitled item")}</span>
+          <span class="assign-item-price">${formatINR(item.amount)}</span>
+        </div>
+        <div class="mode-tabs" role="group" aria-label="Split mode">
+          <button type="button" class="mode-tab${split.mode === "equal" ? " active" : ""}" data-mode="equal">Equal</button>
+          <button type="button" class="mode-tab${split.mode === "shares" ? " active" : ""}" data-mode="shares">Shares (2:1)</button>
+          <button type="button" class="mode-tab${split.mode === "percent" ? " active" : ""}" data-mode="percent">Percent %</button>
+        </div>
       `;
 
-      card.querySelector(".assign-header").addEventListener("click", () => {
-        ui.activeAssignItemId = isOpen ? null : item.id;
-        renderAssign();
+      card.querySelectorAll("[data-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          switchItemMode(item.id, btn.dataset.mode);
+          renderAssign();
+        });
       });
 
-      if (isOpen) {
-        card.appendChild(buildAssignBody(item, split, alloc));
+      const chipGrid = document.createElement("div");
+      chipGrid.className = "chip-grid";
+      for (const person of bill.people) {
+        const selected = person.id in split.values;
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = `person-chip${selected ? " selected" : ""}`;
+        chip.textContent = person.name;
+        chip.addEventListener("click", () => {
+          if (selected) {
+            delete split.values[person.id];
+          } else {
+            split.values[person.id] = split.mode === "percent" ? 0 : 1;
+          }
+          renderAssign();
+        });
+        chipGrid.appendChild(chip);
+      }
+      card.appendChild(chipGrid);
+
+      const selectedPeople = bill.people.filter((p) => p.id in split.values);
+      if (selectedPeople.length > 0 && split.mode !== "equal") {
+        const weightsList = document.createElement("div");
+        weightsList.className = "weights-list";
+
+        if (split.mode === "shares") {
+          for (const person of selectedPeople) {
+            const val = Number(split.values[person.id] ?? 1);
+            const sharePaise = alloc.valid ? alloc.shares[person.id] || 0 : 0;
+            const row = document.createElement("div");
+            row.className = "weight-row";
+            row.innerHTML = `
+              <span><strong>${escapeHtml(person.name)}</strong> · <span data-share-preview="${item.id}:${person.id}">${alloc.valid ? formatINR(sharePaise) : "—"}</span></span>
+              <div class="weight-controls">
+                <button type="button" class="step-mini" data-step="-1" aria-label="Decrease share">−</button>
+                <input type="number" min="0" step="1" inputmode="decimal" value="${val}" />
+                <button type="button" class="step-mini" data-step="1" aria-label="Increase share">+</button>
+              </div>
+            `;
+            const inp = row.querySelector("input");
+            const updateVal = (nextVal) => {
+              split.values[person.id] = Math.max(0, nextVal);
+              refreshAssignPreviews(item, card);
+            };
+            inp.addEventListener("input", () => updateVal(Number(inp.value) || 0));
+            row.querySelector('[data-step="-1"]').addEventListener("click", () => {
+              const next = Math.max(1, (Number(split.values[person.id]) || 1) - 1);
+              inp.value = next;
+              updateVal(next);
+            });
+            row.querySelector('[data-step="1"]').addEventListener("click", () => {
+              const next = (Number(split.values[person.id]) || 0) + 1;
+              inp.value = next;
+              updateVal(next);
+            });
+            weightsList.appendChild(row);
+          }
+        } else if (split.mode === "percent") {
+          const pctHead = document.createElement("div");
+          pctHead.className = "weight-row";
+          pctHead.innerHTML = `
+            <span data-pct-total="${item.id}"></span>
+            <button type="button" class="pill-btn pill-mint" data-action="even-pct">Even %</button>
+          `;
+          pctHead.querySelector('[data-action="even-pct"]').addEventListener("click", () => {
+            switchItemMode(item.id, "percent");
+            renderAssign();
+          });
+          weightsList.appendChild(pctHead);
+
+          for (const person of selectedPeople) {
+            const val = Number(split.values[person.id] ?? 0);
+            const sharePaise = alloc.valid ? alloc.shares[person.id] || 0 : 0;
+            const row = document.createElement("div");
+            row.className = "weight-row";
+            row.innerHTML = `
+              <span><strong>${escapeHtml(person.name)}</strong> · <span data-share-preview="${item.id}:${person.id}">${alloc.valid ? formatINR(sharePaise) : "Need 100%"}</span></span>
+              <div class="weight-controls">
+                <input type="number" min="0" max="100" step="0.01" inputmode="decimal" value="${val}" />
+                <span>%</span>
+              </div>
+            `;
+            const inp = row.querySelector("input");
+            inp.addEventListener("input", () => {
+              split.values[person.id] = Math.max(0, Number(inp.value) || 0);
+              refreshAssignPreviews(item, card);
+            });
+            weightsList.appendChild(row);
+          }
+        }
+
+        card.appendChild(weightsList);
+        if (split.mode === "percent") {
+          updatePercentTotalLabel(item, card);
+        }
       }
 
       els.assignList.appendChild(card);
     }
   }
 
-  function formatAssignBadge(item, split, alloc) {
-    if (!alloc || alloc.selectedIds.length === 0) {
-      return {
-        label: "Unassigned",
-        badgeClass: "badge-warn",
-        detail: "Tap to select people",
-      };
-    }
-    if (!alloc.valid) {
-      return {
-        label: "Needs fix",
-        badgeClass: "badge-warn",
-        detail: alloc.error || "Check split values",
-      };
-    }
-
-    const nameMap = Object.fromEntries(bill.people.map((p) => [p.id, p.name]));
-    const names = alloc.selectedIds.map((id) => nameMap[id]).filter(Boolean);
-    if (split.mode === "equal") {
-      return {
-        label: `Equal · ${names.length}`,
-        badgeClass: "badge-ok",
-        detail: names.join(", "),
-      };
-    }
-    if (split.mode === "percent") {
-      return {
-        label: "Percent 100%",
-        badgeClass: "badge-ok",
-        detail: alloc.selectedIds
-          .map((id) => `${nameMap[id]} ${split.values[id]}%`)
-          .join(", "),
-      };
-    }
-    return {
-      label: `Shares ${alloc.selectedIds.map((id) => split.values[id]).join(":")}`,
-      badgeClass: "badge-ok",
-      detail: alloc.selectedIds
-        .map((id) => `${nameMap[id]} (${split.values[id]})`)
-        .join(", "),
-    };
-  }
-
-  function buildAssignBody(item, split, alloc) {
-    const body = document.createElement("div");
-    body.className = "assign-body";
-
-    const modeRow = document.createElement("div");
-    modeRow.className = "assign-mode-row";
-    modeRow.innerHTML = `
-      <div class="segmented" role="group" aria-label="Split mode">
-        <button type="button" class="seg-btn${split.mode === "equal" ? " active" : ""}" data-mode="equal">Equal</button>
-        <button type="button" class="seg-btn${split.mode === "shares" ? " active" : ""}" data-mode="shares">Shares (2:1)</button>
-        <button type="button" class="seg-btn${split.mode === "percent" ? " active" : ""}" data-mode="percent">Percent %</button>
-      </div>
-      <button type="button" class="btn btn-small btn-ghost" data-action="toggle-all">
-        ${alloc.selectedIds.length === bill.people.length ? "Clear All" : "Select All"}
-      </button>
-    `;
-
-    modeRow.querySelectorAll("[data-mode]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        switchItemMode(item.id, btn.dataset.mode);
-        renderAssign();
-        updateBottomBar();
-      });
-    });
-
-    modeRow.querySelector('[data-action="toggle-all"]').addEventListener("click", () => {
-      const allSelected = alloc.selectedIds.length === bill.people.length;
-      if (allSelected) {
-        split.values = {};
-      } else if (split.mode === "percent") {
-        split.values = {};
-        switchItemMode(item.id, "percent");
-      } else {
-        const vals = {};
-        for (const p of bill.people) vals[p.id] = 1;
-        split.values = vals;
-      }
-      renderAssign();
-      updateBottomBar();
-    });
-
-    body.appendChild(modeRow);
-
-    // People selector chips
-    const chipGrid = document.createElement("div");
-    chipGrid.className = "chip-grid";
-    for (const person of bill.people) {
-      const selected = person.id in split.values;
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = `person-chip${selected ? " selected" : ""}`;
-      chip.textContent = person.name;
-      chip.addEventListener("click", () => {
-        if (selected) {
-          delete split.values[person.id];
-        } else {
-          split.values[person.id] = split.mode === "percent" ? 0 : 1;
-        }
-        renderAssign();
-        updateBottomBar();
-      });
-      chipGrid.appendChild(chip);
-    }
-    body.appendChild(chipGrid);
-
-    // Weight rows for selected people
-    const selectedPeople = bill.people.filter((p) => p.id in split.values);
-    if (selectedPeople.length > 0) {
-      const weightsList = document.createElement("div");
-      weightsList.className = "weights-list";
-
-      if (split.mode === "equal") {
-        for (const person of selectedPeople) {
-          const sharePaise = alloc.shares[person.id] || 0;
-          const row = document.createElement("div");
-          row.className = "weight-row";
-          row.innerHTML = `
-            <span>${escapeHtml(person.name)}</span>
-            <strong>${formatINR(sharePaise)}</strong>
-          `;
-          weightsList.appendChild(row);
-        }
-      } else if (split.mode === "shares") {
-        for (const person of selectedPeople) {
-          const val = Number(split.values[person.id] ?? 1);
-          const sharePaise = alloc.valid ? alloc.shares[person.id] || 0 : 0;
-          const row = document.createElement("div");
-          row.className = "weight-row";
-          row.innerHTML = `
-            <div>
-              <strong>${escapeHtml(person.name)}</strong>
-              <div class="assign-meta" data-share-preview="${item.id}:${person.id}">
-                ${alloc.valid ? formatINR(sharePaise) : "—"}
-              </div>
-            </div>
-            <div class="weight-controls">
-              <button type="button" class="step-mini" data-step="-1" aria-label="Decrease share">−</button>
-              <input type="number" min="0" step="1" inputmode="decimal" value="${val}" aria-label="Shares for ${escapeHtml(person.name)}" />
-              <button type="button" class="step-mini" data-step="1" aria-label="Increase share">+</button>
-            </div>
-          `;
-          const inp = row.querySelector("input");
-          const updateShareVal = (nextVal) => {
-            split.values[person.id] = Math.max(0, nextVal);
-            refreshAssignLivePreviews(item, body);
-            updateBottomBar();
-          };
-          inp.addEventListener("input", () => updateShareVal(Number(inp.value) || 0));
-          row.querySelector('[data-step="-1"]').addEventListener("click", () => {
-            const next = Math.max(1, (Number(split.values[person.id]) || 1) - 1);
-            inp.value = next;
-            updateShareVal(next);
-          });
-          row.querySelector('[data-step="1"]').addEventListener("click", () => {
-            const next = (Number(split.values[person.id]) || 0) + 1;
-            inp.value = next;
-            updateShareVal(next);
-          });
-          weightsList.appendChild(row);
-        }
-      } else if (split.mode === "percent") {
-        const pctBar = document.createElement("div");
-        pctBar.className = "assign-mode-row";
-        pctBar.innerHTML = `
-          <span class="assign-meta" data-pct-total="${item.id}"></span>
-          <button type="button" class="btn btn-small btn-ghost" data-action="even-pct">Even %</button>
-        `;
-        pctBar.querySelector('[data-action="even-pct"]').addEventListener("click", () => {
-          switchItemMode(item.id, "percent");
-          renderAssign();
-          updateBottomBar();
-        });
-        body.appendChild(pctBar);
-
-        for (const person of selectedPeople) {
-          const val = Number(split.values[person.id] ?? 0);
-          const sharePaise = alloc.valid ? alloc.shares[person.id] || 0 : 0;
-          const row = document.createElement("div");
-          row.className = "weight-row";
-          row.innerHTML = `
-            <div>
-              <strong>${escapeHtml(person.name)}</strong>
-              <div class="assign-meta" data-share-preview="${item.id}:${person.id}">
-                ${alloc.valid ? formatINR(sharePaise) : "Must total 100%"}
-              </div>
-            </div>
-            <div class="weight-controls">
-              <input type="number" min="0" max="100" step="0.01" inputmode="decimal" value="${val}" aria-label="Percentage for ${escapeHtml(person.name)}" />
-              <span>%</span>
-            </div>
-          `;
-          const inp = row.querySelector("input");
-          inp.addEventListener("input", () => {
-            split.values[person.id] = Math.max(0, Number(inp.value) || 0);
-            refreshAssignLivePreviews(item, body);
-            updateBottomBar();
-          });
-          weightsList.appendChild(row);
-        }
-      }
-
-      body.appendChild(weightsList);
-      if (split.mode === "percent") {
-        updatePercentTotalText(item, body);
-      }
-    }
-
-    return body;
-  }
-
-  function updatePercentTotalText(item, body) {
-    const el = body.querySelector(`[data-pct-total="${item.id}"]`);
+  function updatePercentTotalLabel(item, card) {
+    const el = card.querySelector(`[data-pct-total="${item.id}"]`);
     if (!el) return;
     const split = bill.splits[item.id];
     const sum = Object.entries(split?.values || {})
@@ -945,47 +908,32 @@
     el.textContent = `Total: ${Number(sum.toFixed(2))}% (must equal 100%)`;
   }
 
-  function refreshAssignLivePreviews(item, body) {
+  function refreshAssignPreviews(item, card) {
     const split = ensureItemSplit(item.id);
     const alloc = computeItemAllocation(item, bill.people, split);
     for (const person of bill.people) {
-      const previewEl = body.querySelector(`[data-share-preview="${item.id}:${person.id}"]`);
-      if (previewEl) {
-        previewEl.textContent = alloc.valid
+      const el = card.querySelector(`[data-share-preview="${item.id}:${person.id}"]`);
+      if (el) {
+        el.textContent = alloc.valid
           ? formatINR(alloc.shares[person.id] || 0)
           : split.mode === "percent"
-          ? "Must total 100%"
+          ? "Need 100%"
           : "Shares > 0";
       }
     }
-    updatePercentTotalText(item, body);
-
-    const badgeInfo = formatAssignBadge(item, split, alloc);
-    const badgeEl = els.assignList.querySelector(`[data-assign-badge="${item.id}"]`);
-    const subEl = els.assignList.querySelector(`[data-assign-sub="${item.id}"]`);
-    if (badgeEl) {
-      badgeEl.className = `badge ${badgeInfo.badgeClass}`;
-      badgeEl.textContent = badgeInfo.label;
-    }
-    if (subEl) {
-      subEl.textContent = badgeInfo.detail;
-    }
-
-    const summary = computeBillSplit(bill);
-    const validCount = bill.items.filter((it) => summary.itemAllocations[it.id]?.valid).length;
-    els.assignProgress.textContent = `${validCount} of ${bill.items.length} items ready to split.`;
+    updatePercentTotalLabel(item, card);
+    updateAssignProgressPill(computeBillSplit(bill));
   }
 
-  // ---------------- SCREEN 5: SETTLE ----------------
+  // ---------------- STEP 5: SETTLE ----------------
   async function handleQrUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
     els.qrStatus.textContent = "Reading UPI QR code…";
     try {
       const res = await decodeUpiQrFromFile(file);
-      if (res.dataUrl) {
-        ui.qrDataUrl = res.dataUrl;
-      }
+      if (res.dataUrl) ui.qrDataUrl = res.dataUrl;
+
       if (res.upiId) {
         bill.upiId = res.upiId;
         if (res.payeeName) bill.payeeName = res.payeeName;
@@ -996,10 +944,10 @@
         }`;
       } else if (res.nonUpi) {
         ui.qrMessage =
-          "QR code decoded, but it is not a UPI payment QR. Enter UPI ID manually below.";
+          "QR decoded, but it is not a UPI payment QR. Enter UPI ID manually below.";
       } else {
         ui.qrMessage =
-          "No QR detected in that photo. Try a closer crop or enter the UPI ID manually.";
+          "No QR detected in that photo. Enter the UPI ID manually below.";
       }
       els.qrStatus.textContent = ui.qrMessage;
       renderSettleList();
@@ -1009,94 +957,87 @@
     }
   }
 
+  async function handleCopySummary() {
+    const summary = computeBillSplit(bill);
+    const payer = bill.people.find((p) => p.id === bill.payerId);
+    const lines = [
+      `SplitSnap — ${ui.merchant || "Bill Split"} (${formatINR(summary.computedTotal)})`,
+      `Paid by: ${payer ? payer.name : "Payer"}`,
+      ...summary.personRows.map((r) => `- ${r.name}: ${formatINR(r.total)}`),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      els.copySummaryLabel.textContent = "Copied ✓";
+      setTimeout(() => {
+        els.copySummaryLabel.textContent = "Copy summary";
+      }, 1800);
+    } catch {
+      els.copySummaryLabel.textContent = "Copy failed";
+    }
+  }
+
   function renderSettle() {
     els.inputUpiId.value = bill.upiId;
     els.inputPayeeName.value = bill.payeeName;
-    els.inputUpiNote.value = ui.note;
-    if (ui.qrMessage) els.qrStatus.textContent = ui.qrMessage;
+    els.qrStatus.textContent = ui.qrMessage || "";
     renderSettleList();
   }
 
   function renderSettleList() {
     const summary = computeBillSplit(bill);
+    const payer = bill.people.find((p) => p.id === bill.payerId);
+
     els.settleTotalBadge.textContent = formatINR(summary.computedTotal);
+    els.settleSummaryMeta.innerHTML = `${escapeHtml(ui.merchant || "Bill Split")} • Paid by <strong>${escapeHtml(payer ? payer.name : "Payer")}</strong>`;
 
-    // Validation & reconciliation banners
-    const messages = [];
     if (summary.errors.length > 0) {
-      messages.push({
-        tone: "danger",
-        text: summary.errors.join(" "),
-        actionScreen: bill.people.length === 0 ? "people" : "assign",
-        actionLabel: bill.people.length === 0 ? "Fix People" : "Fix Assignments",
-      });
-    } else if (summary.warnings.length > 0) {
-      messages.push({
-        tone: "warn",
-        text: summary.warnings.join(" "),
-        actionScreen: "review",
-        actionLabel: "Check Review",
-      });
-    }
-
-    if (messages.length > 0) {
-      const m = messages[0];
-      els.settleValidation.className = `banner banner-${m.tone}`;
+      els.settleValidation.className = "banner banner-danger";
       els.settleValidation.innerHTML = `
-        <span>${escapeHtml(m.text)}</span>
-        <button type="button" class="btn btn-small btn-ghost">${escapeHtml(m.actionLabel)}</button>
+        <span>${escapeHtml(summary.errors.join(" "))}</span>
+        <button type="button" class="btn btn-small btn-ghost">${bill.people.length === 0 ? "Fix People" : "Fix Assign"}</button>
       `;
       els.settleValidation
         .querySelector("button")
-        .addEventListener("click", () => goToScreen(m.actionScreen));
+        .addEventListener("click", () => goToScreen(bill.people.length === 0 ? "people" : "assign"));
+    } else if (summary.warnings.length > 0) {
+      els.settleValidation.className = "banner banner-warn";
+      els.settleValidation.innerHTML = `
+        <span>${escapeHtml(summary.warnings.join(" "))}</span>
+        <button type="button" class="btn btn-small btn-ghost">Check Review</button>
+      `;
+      els.settleValidation
+        .querySelector("button")
+        .addEventListener("click", () => goToScreen("review"));
     } else {
       els.settleValidation.className = "banner hidden";
       els.settleValidation.innerHTML = "";
     }
 
-    const payer = bill.people.find((p) => p.id === bill.payerId);
-    const nonPayers = summary.personRows.filter((row) => !row.isPayer);
-    const paidCount = nonPayers.filter((row) => ui.paid[row.id]).length;
-    const collectTotal = nonPayers.reduce((acc, row) => acc + Math.max(0, row.total), 0);
-
-    els.settleSummaryMeta.textContent = payer
-      ? `Paid by ${payer.name} · Collects ${formatINR(collectTotal)} · ${paidCount}/${nonPayers.length} settled`
-      : "Choose a payer on the People screen.";
-
     els.settleList.innerHTML = "";
     if (summary.personRows.length === 0) {
-      els.settleList.innerHTML = '<p class="hint">Add people and assign items to see shares.</p>';
+      els.settleList.innerHTML = '<p class="lead-text">Add people and assign items to see shares.</p>';
       return;
     }
 
-    const effectivePayeeName = bill.payeeName || payer?.name || "Friend";
+    const effectivePayeeName = bill.payeeName || payer?.name || "SplitSnap";
 
     for (const row of summary.personRows) {
       const isPaid = Boolean(ui.paid[row.id]);
-      const card = document.createElement("div");
+      const card = document.createElement("article");
       card.className = `settle-card${isPaid ? " is-paid" : ""}`;
-
-      const itemSummaryText =
-        row.itemBreakdown.length > 0
-          ? row.itemBreakdown
-              .map((it) => `${it.itemName || "Item"} ${formatINR(it.amount)}`)
-              .join(" · ")
-          : "No items assigned";
-
-      const extraLine =
-        summary.extra !== 0 ? ` · Extra/Discount: ${formatINR(row.extraShare)}` : "";
 
       if (row.isPayer) {
         card.innerHTML = `
-          <div class="settle-card-top">
-            <div>
-              <strong>${escapeHtml(row.name)}</strong>
-              <span class="badge badge-ok">Payer</span>
-              <div class="assign-meta">Own share of bill</div>
+          <div class="settle-top">
+            <div class="settle-name-row">
+              <span class="settle-name">${escapeHtml(row.name)}</span>
+              <span class="pill pill-mint">Payer</span>
             </div>
-            <div class="settle-amount">${formatINR(row.total)}</div>
+            <span class="settle-amount">${formatINR(row.total)}</span>
           </div>
-          <div class="settle-breakdown">${escapeHtml(itemSummaryText)}${escapeHtml(extraLine)}</div>
+          <div class="settle-meta">
+            Items: ${formatINR(row.subtotal)} • Extra/Tax: ${formatINR(row.extraShare)}
+          </div>
         `;
         els.settleList.appendChild(card);
         continue;
@@ -1108,44 +1049,37 @@
             upiId: bill.upiId,
             payeeName: effectivePayeeName,
             amountPaise: row.total,
-            note: ui.note || "Dinner",
+            note: ui.merchant || "SplitSnap",
           })
         : "";
-
       const showQr = Boolean(ui.showQrFor[row.id]);
 
       card.innerHTML = `
-        <div class="settle-card-top">
-          <div>
-            <strong>${escapeHtml(row.name)}</strong>
-            ${isPaid ? '<span class="badge badge-ok">Paid ✓</span>' : ""}
-            <div class="assign-meta">Owes ${escapeHtml(payer?.name || "payer")}</div>
+        <div class="settle-top">
+          <div class="settle-name-row">
+            <span class="settle-name">${escapeHtml(row.name)}</span>
+            ${isPaid ? '<span class="pill pill-mint">Settled ✓</span>' : ""}
           </div>
-          <div class="settle-amount">${formatINR(row.total)}</div>
+          <span class="settle-amount">${formatINR(row.total)}</span>
         </div>
-        <div class="settle-breakdown">${escapeHtml(itemSummaryText)}${escapeHtml(extraLine)}</div>
-        <div class="payee-verify">
-          ${
-            bill.upiId
-              ? `Payee: <strong>${escapeHtml(effectivePayeeName)}</strong> · UPI ID: <code>${escapeHtml(bill.upiId)}</code>`
-              : "Enter or scan the payer's UPI ID above to enable direct UPI payment links."
-          }
+        <div class="settle-meta">
+          Items: ${formatINR(row.subtotal)} • Extra/Tax: ${formatINR(row.extraShare)}
+          ${bill.upiId ? ` • Payee: ${escapeHtml(effectivePayeeName)} (${escapeHtml(bill.upiId)})` : ""}
         </div>
         <div class="settle-actions">
           ${
             upiReady
-              ? `<a class="btn btn-primary btn-pay" href="${escapeHtml(upiUrl)}">Pay ${formatINR(row.total)} via UPI</a>`
-              : `<button type="button" class="btn btn-primary btn-pay" disabled>${row.total <= 0 ? "Nothing owed" : "Add UPI ID to Pay"}</button>`
+              ? `<a class="btn btn-mint btn-small flex-1" href="${escapeHtml(upiUrl)}">Pay via UPI</a>`
+              : `<button type="button" class="btn btn-low btn-small flex-1" disabled>${row.total <= 0 ? "Nothing owed" : "Enter UPI ID above"}</button>`
           }
-          <button type="button" class="btn btn-small ${isPaid ? "btn-secondary" : "btn-ghost"}" data-action="toggle-paid">
-            ${isPaid ? "Paid ✓ (Undo)" : "Mark as Paid"}
+          <button type="button" class="btn btn-small ${isPaid ? "btn-primary" : "btn-low"}" data-action="toggle-paid">
+            ${isPaid ? "Settled ✓" : "Mark settled"}
           </button>
           ${
             bill.upiId
-              ? `<button type="button" class="btn btn-small btn-ghost" data-action="copy-upi">Copy UPI ID</button>`
+              ? `<button type="button" class="btn btn-small btn-ghost" data-action="copy-upi">Copy ID</button>`
               : ""
           }
-          <button type="button" class="btn btn-small btn-ghost" data-action="copy-amt">Copy ₹</button>
           ${
             ui.qrDataUrl
               ? `<button type="button" class="btn btn-small btn-ghost" data-action="toggle-qr">${showQr ? "Hide QR" : "Show QR"}</button>`
@@ -1157,7 +1091,7 @@
             ? `<div class="qr-fallback-box">
                  <div>Pay <strong>${formatINR(row.total)}</strong> to <strong>${escapeHtml(effectivePayeeName)}</strong></div>
                  <img src="${ui.qrDataUrl}" alt="Payer UPI QR code fallback" />
-                 <div class="small-text">${escapeHtml(bill.upiId || "")}</div>
+                 <div>${escapeHtml(bill.upiId || "")}</div>
                </div>`
             : ""
         }
@@ -1168,54 +1102,31 @@
         renderSettleList();
       });
 
-      const copyUpiBtn = card.querySelector('[data-action="copy-upi"]');
-      if (copyUpiBtn) {
-        copyUpiBtn.addEventListener("click", () => copyText(copyUpiBtn, bill.upiId, "Copied ID!"));
+      const copyBtn = card.querySelector('[data-action="copy-upi"]');
+      if (copyBtn) {
+        copyBtn.addEventListener("click", async () => {
+          const prev = copyBtn.textContent;
+          try {
+            await navigator.clipboard.writeText(bill.upiId);
+            copyBtn.textContent = "Copied ✓";
+          } catch {
+            copyBtn.textContent = bill.upiId;
+          }
+          setTimeout(() => {
+            copyBtn.textContent = prev;
+          }, 1400);
+        });
       }
 
-      const copyAmtBtn = card.querySelector('[data-action="copy-amt"]');
-      copyAmtBtn.addEventListener("click", () =>
-        copyText(copyAmtBtn, paiseToRupeesText(row.total), "Copied ₹!")
-      );
-
-      const toggleQrBtn = card.querySelector('[data-action="toggle-qr"]');
-      if (toggleQrBtn) {
-        toggleQrBtn.addEventListener("click", () => {
+      const qrBtn = card.querySelector('[data-action="toggle-qr"]');
+      if (qrBtn) {
+        qrBtn.addEventListener("click", () => {
           ui.showQrFor[row.id] = !ui.showQrFor[row.id];
           renderSettleList();
         });
       }
 
       els.settleList.appendChild(card);
-    }
-  }
-
-  async function copyText(buttonEl, text, feedbackLabel) {
-    const original = buttonEl.textContent;
-    try {
-      await navigator.clipboard.writeText(text);
-      buttonEl.textContent = feedbackLabel;
-    } catch {
-      buttonEl.textContent = text;
-    }
-    setTimeout(() => {
-      buttonEl.textContent = original;
-    }, 1400);
-  }
-
-  function updateBottomBar() {
-    const summary = computeBillSplit(bill);
-    els.bottomTotal.textContent = formatINR(summary.computedTotal);
-
-    const idx = SCREENS.indexOf(ui.screen);
-    els.btnPrevStep.disabled = idx === 0;
-    if (idx === SCREENS.length - 1) {
-      els.btnNextStep.disabled = true;
-      els.btnNextStep.textContent = "Done";
-    } else {
-      els.btnNextStep.disabled = false;
-      const nextLabel = SCREENS[idx + 1];
-      els.btnNextStep.textContent = `Next: ${nextLabel[0].toUpperCase()}${nextLabel.slice(1)} →`;
     }
   }
 
