@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import re
+import time
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import lru_cache
@@ -70,7 +72,7 @@ def prepare_image(image_bytes: bytes) -> tuple[bytes, np.ndarray]:
         if oriented.mode != "RGB":
             oriented = oriented.convert("RGB")
 
-        max_side = 1800
+        max_side = 1100
         width, height = oriented.size
         if max(width, height) > max_side:
             scale = max_side / float(max(width, height))
@@ -135,9 +137,11 @@ def _to_nonneg_int(val: Any) -> int:
 
 @lru_cache(maxsize=1)
 def _get_rapidocr():
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     from rapidocr_onnxruntime import RapidOCR
 
-    return RapidOCR()
+    return RapidOCR(use_angle_cls=False, intra_op_num_threads=1, inter_op_num_threads=1)
 
 
 def preprocess_receipt_variants(bgr_img: np.ndarray) -> list[tuple[str, np.ndarray]]:
@@ -147,17 +151,16 @@ def preprocess_receipt_variants(bgr_img: np.ndarray) -> list[tuple[str, np.ndarr
     working = bgr_img.copy()
     height, width = working.shape[:2]
 
-    if width < 820:
-        scale = 820.0 / float(max(1, width))
+    if width < 720:
+        scale = 720.0 / float(max(1, width))
         working = cv2.resize(working, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
 
     warped = _try_perspective_warp(working)
     cropped_bgr = warped if warped is not None else working
 
-    # Ensure cropped receipt has generous resolution for thin currency glyphs like ₹
     cw = cropped_bgr.shape[1]
-    if cw < 900:
-        scale = 900.0 / float(max(1, cw))
+    if cw < 720:
+        scale = 720.0 / float(max(1, cw))
         cropped_bgr = cv2.resize(
             cropped_bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC
         )
@@ -167,10 +170,8 @@ def preprocess_receipt_variants(bgr_img: np.ndarray) -> list[tuple[str, np.ndarr
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     enhanced_bgr = cv2.cvtColor(clahe.apply(denoised), cv2.COLOR_GRAY2BGR)
 
-    # Gentle unsharp mask on upscaled grayscale for faint thermal receipts
-    upscaled = cv2.resize(gray, None, fx=1.35, fy=1.35, interpolation=cv2.INTER_CUBIC)
-    blur = cv2.GaussianBlur(upscaled, (0, 0), 1.2)
-    sharpened = cv2.addWeighted(upscaled, 1.5, blur, -0.5, 0)
+    blur = cv2.GaussianBlur(gray, (0, 0), 1.2)
+    sharpened = cv2.addWeighted(gray, 1.5, blur, -0.5, 0)
     sharp_bgr = cv2.cvtColor(sharpened, cv2.COLOR_GRAY2BGR)
 
     variants: list[tuple[str, np.ndarray]] = [("cropped", cropped_bgr)]
@@ -783,9 +784,12 @@ def scan_with_opencv(bgr_img: np.ndarray) -> dict[str, Any] | None:
     """Run multi-pass OpenCV + RapidOCR and pick the best mathematically verified parse."""
     ocr = _get_rapidocr()
     variants = preprocess_receipt_variants(bgr_img)
+    started = time.monotonic()
 
     candidates: list[dict[str, Any]] = []
-    for variant_name, variant_img in variants:
+    for idx, (variant_name, variant_img) in enumerate(variants):
+        if idx > 0 and (time.monotonic() - started) > 12.0:
+            break
         result, _ = ocr(variant_img)
         if not result:
             continue
