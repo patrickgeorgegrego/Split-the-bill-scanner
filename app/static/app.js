@@ -167,8 +167,7 @@
     // Step 1: Scan
     els.btnSnapReceipt.addEventListener("click", () => {
       if (ui.scanBusy) return;
-      els.receiptFile.setAttribute("capture", "environment");
-      els.receiptFile.click();
+      openCameraModal();
     });
     els.btnUploadGallery.addEventListener("click", () => {
       if (ui.scanBusy) return;
@@ -1127,6 +1126,68 @@
       }
 
       els.settleList.appendChild(card);
+    }
+  }
+
+  let activeCameraStream = null;
+
+  function closeCameraModal() {
+    const modal = document.getElementById("camera-modal");
+    if (activeCameraStream) {
+      activeCameraStream.getTracks().forEach((t) => t.stop());
+      activeCameraStream = null;
+    }
+    if (modal) modal.classList.add("hidden");
+  }
+
+  async function openCameraModal() {
+    const modal = document.getElementById("camera-modal");
+    const video = document.getElementById("camera-video");
+    const btnClose = document.getElementById("btn-close-camera");
+    const btnCancel = document.getElementById("btn-cancel-camera");
+    const btnCapture = document.getElementById("btn-capture-photo");
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !modal || !video) {
+      els.receiptFile.setAttribute("capture", "environment");
+      els.receiptFile.click();
+      return;
+    }
+
+    try {
+      activeCameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      video.srcObject = activeCameraStream;
+      modal.classList.remove("hidden");
+
+      btnClose.onclick = closeCameraModal;
+      btnCancel.onclick = closeCameraModal;
+      btnCapture.onclick = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = video.videoWidth || 1280;
+        canvas.height = video.videoHeight || 720;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        closeCameraModal();
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) return;
+            const file = new File([blob], `receipt-${Date.now()}.jpg`, { type: "image/jpeg" });
+            const dt = new DataTransfer();
+            dt.items.add(file);
+            els.receiptFile.files = dt.files;
+            els.receiptFile.dispatchEvent(new Event("change", { bubbles: true }));
+          },
+          "image/jpeg",
+          0.92
+        );
+      };
+    } catch {
+      // Fallback to native file input if camera permission is denied or unavailable
+      els.receiptFile.setAttribute("capture", "environment");
+      els.receiptFile.click();
     }
   }
 
