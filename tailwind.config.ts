@@ -1,0 +1,73 @@
+import type { Config } from 'tailwindcss';
+
+const config: Config = {
+  darkMode: 'class',
+  content: [
+    './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/components/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/app/**/*.{js,ts,jsx,tsx,mdx}',
+  ],
+  theme: {
+    extend: {
+      colors: {
+        'forest-green': '#14532D',
+        'on-forest-green': '#FFFFFF',
+        'sunny-yellow': '#FACC15',
+        'on-sunny-yellow': '#231B00',
+        'mint-tint': '#B1F2BE',
+        'on-mint-tint': '#00210D',
+        'butter-tint': '#FFF0CA',
+        'on-butter-tint': '#231B00',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'light-primary': '#14532D',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#B1F2BE',
+        'light-on-primary-container': '#00210D',
+        'light-secondary': '#FACC15',
+        'light-on-secondary': '#231B00',
+        'light-secondary-container': '#FFF0CA',
+        'light-on-secondary-container': '#231B00',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-surface': '#FFFDF5',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F8F5E9',
+        'light-surface-container-high': '#EAE7DA',
+        'light-on-surface': '#00210D',
+        'light-on-surface-variant': '#404941',
+        'light-outline': '#14532D',
+        'light-outline-variant': '#C0C9BE',
+      },
+      borderRadius: {
+        sm: '6px',
+        DEFAULT: '12px',
+        md: '12px',
+        lg: '16px',
+        xl: '20px',
+        full: '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        display: ['var(--font-space-grotesk)', 'sans-serif'],
+        headline: ['var(--font-space-grotesk)', 'sans-serif'],
+        title: ['var(--font-instrument-sans)', 'sans-serif'],
+        body: ['var(--font-instrument-sans)', 'sans-serif'],
+        label: ['var(--font-instrument-sans)', 'sans-serif'],
+        mono: ['var(--font-space-mono)', 'monospace'],
+      },
+    },
+  },
+  plugins: [],
+};
+
+export default config;
