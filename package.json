@@ -9,9 +9,13 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@techstark/opencv-js": "^5.0.0-release.1",
+    "jsqr": "^1.4.0",
     "next": "^15.1.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
