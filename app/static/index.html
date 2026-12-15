@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>SplitBill — Receipt Scanner &amp; UPI Splitter</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-row">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">₹</span>
+          <div>
+            <h1>SplitBill</h1>
+            <p class="subtitle">Snap receipt · Assign · Pay via UPI</p>
+          </div>
+        </div>
+        <span id="engine-badge" class="badge badge-muted">Checking backend…</span>
+      </div>
+
+      <nav class="stepper" aria-label="Bill splitting steps">
+        <button type="button" class="step-pill active" data-screen="scan">
+          <span class="step-num">1</span>
+          <span class="step-label">Scan</span>
+        </button>
+        <button type="button" class="step-pill" data-screen="review">
+          <span class="step-num">2</span>
+          <span class="step-label">Review</span>
+        </button>
+        <button type="button" class="step-pill" data-screen="people">
+          <span class="step-num">3</span>
+          <span class="step-label">People</span>
+        </button>
+        <button type="button" class="step-pill" data-screen="assign">
+          <span class="step-num">4</span>
+          <span class="step-label">Assign</span>
+        </button>
+        <button type="button" class="step-pill" data-screen="settle">
+          <span class="step-num">5</span>
+          <span class="step-label">Settle</span>
+        </button>
+      </nav>
+    </header>
+
+    <main class="main-content">
+      <!-- SCREEN 1: SCAN -->
+      <section id="screen-scan" class="screen active" aria-labelledby="heading-scan">
+        <div class="card">
+          <h2 id="heading-scan">1. Scan Receipt</h2>
+          <p class="hint">Take a photo or upload a receipt image. State stays in your browser.</p>
+
+          <label id="receipt-dropzone" class="upload-box" for="receipt-file">
+            <input id="receipt-file" type="file" accept="image/*" capture="environment" />
+            <div id="receipt-upload-empty" class="upload-empty">
+              <div class="upload-icon" aria-hidden="true">📷</div>
+              <strong>Tap to take or choose receipt photo</strong>
+              <span>Supports JPG, PNG, WebP · Max 15 MB</span>
+            </div>
+            <div id="receipt-preview-wrap" class="upload-preview hidden">
+              <img id="receipt-preview-img" alt="Selected receipt preview" />
+              <span id="receipt-file-name" class="file-name"></span>
+            </div>
+          </label>
+
+          <div class="btn-stack">
+            <button id="btn-scan-receipt" type="button" class="btn btn-primary">
+              Scan Receipt (OpenCV OCR)
+            </button>
+            <div class="btn-row">
+              <button id="btn-load-sample" type="button" class="btn btn-secondary">
+                Load Sample Receipt
+              </button>
+              <button id="btn-manual-entry" type="button" class="btn btn-ghost">
+                Enter Manually →
+              </button>
+            </div>
+          </div>
+
+          <div id="scan-status" class="banner hidden" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- SCREEN 2: REVIEW -->
+      <section id="screen-review" class="screen" aria-labelledby="heading-review">
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2 id="heading-review">2. Review Items</h2>
+              <p class="hint">Edit names, quantities, and line totals (₹).</p>
+            </div>
+            <button id="btn-add-item" type="button" class="btn btn-small btn-secondary">+ Add Item</button>
+          </div>
+
+          <div id="review-sample-banner" class="banner banner-warn hidden"></div>
+
+          <div id="items-list" class="items-list"></div>
+
+          <div class="divider"></div>
+
+          <h3 class="subheading">Extra Charges &amp; Total</h3>
+          <div class="charges-grid">
+            <label class="input-card">
+              <span>Tax / GST (₹)</span>
+              <input id="input-tax" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" />
+            </label>
+            <label class="input-card">
+              <span>Service Charge (₹)</span>
+              <input id="input-service" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" />
+            </label>
+            <label class="input-card">
+              <span>Discount (₹)</span>
+              <input id="input-discount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" />
+            </label>
+            <label class="input-card">
+              <span>Printed Total (₹)</span>
+              <input id="input-total" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" />
+            </label>
+          </div>
+
+          <div id="reconcile-box" class="reconcile-box">
+            <div class="reconcile-row">
+              <span>Items subtotal</span>
+              <strong id="rec-items-sum">₹0.00</strong>
+            </div>
+            <div class="reconcile-row">
+              <span>Extra (Tax + Service − Discount)</span>
+              <strong id="rec-extra-sum">₹0.00</strong>
+            </div>
+            <div class="reconcile-row total-line">
+              <span>Calculated bill total</span>
+              <strong id="rec-calc-total">₹0.00</strong>
+            </div>
+            <div id="rec-mismatch-banner" class="banner banner-warn hidden">
+              <span id="rec-mismatch-text"></span>
+              <button id="btn-sync-total" type="button" class="btn btn-small btn-secondary">Use Calculated</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 3: PEOPLE -->
+      <section id="screen-people" class="screen" aria-labelledby="heading-people">
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2 id="heading-people">3. People &amp; Payer</h2>
+              <p class="hint">Add everyone sharing the bill and mark who paid.</p>
+            </div>
+            <button id="btn-add-demo-people" type="button" class="btn btn-small btn-ghost">+ 3 Friends</button>
+          </div>
+
+          <form id="add-person-form" class="add-person-row">
+            <input
+              id="input-person-name"
+              type="text"
+              maxlength="40"
+              placeholder="Friend's name (e.g. Asha)"
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary">Add</button>
+          </form>
+
+          <div id="people-list" class="people-list"></div>
+        </div>
+      </section>
+
+      <!-- SCREEN 4: ASSIGN -->
+      <section id="screen-assign" class="screen" aria-labelledby="heading-assign">
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2 id="heading-assign">4. Assign Items</h2>
+              <p id="assign-progress" class="hint">Tap an item to choose who shared it and how.</p>
+            </div>
+            <button id="btn-split-all-equal" type="button" class="btn btn-small btn-secondary">
+              Split All Equally
+            </button>
+          </div>
+
+          <div id="assign-list" class="assign-list"></div>
+        </div>
+      </section>
+
+      <!-- SCREEN 5: SETTLE -->
+      <section id="screen-settle" class="screen" aria-labelledby="heading-settle">
+        <div id="settle-validation" class="banner hidden"></div>
+
+        <div class="card">
+          <h2>5. Payer UPI Details</h2>
+          <p class="hint">Scan the payer's UPI QR code or enter their UPI ID manually.</p>
+
+          <div class="upi-setup-grid">
+            <label class="qr-upload-btn" for="qr-file">
+              <input id="qr-file" type="file" accept="image/*" />
+              <span>📷 Upload / Scan Payer QR</span>
+            </label>
+            <div id="qr-status" class="hint small-text"></div>
+          </div>
+
+          <div class="charges-grid">
+            <label class="input-card">
+              <span>Payee UPI ID (pa)</span>
+              <input id="input-upi-id" type="text" placeholder="name@bank" autocomplete="off" />
+            </label>
+            <label class="input-card">
+              <span>Payee Name (pn)</span>
+              <input id="input-payee-name" type="text" placeholder="Payer display name" autocomplete="off" />
+            </label>
+            <label class="input-card full-span">
+              <span>Payment Note (tn)</span>
+              <input id="input-upi-note" type="text" maxlength="80" placeholder="Dinner" />
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2>Settlement Breakdown</h2>
+              <p id="settle-summary-meta" class="hint"></p>
+            </div>
+            <div id="settle-total-badge" class="total-pill">₹0.00</div>
+          </div>
+
+          <div id="settle-list" class="settle-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="bottom-bar">
+      <button id="btn-prev-step" type="button" class="btn btn-ghost">← Back</button>
+      <div class="bottom-summary">
+        <span class="bottom-caption">Bill Total</span>
+        <strong id="bottom-total">₹0.00</strong>
+      </div>
+      <button id="btn-next-step" type="button" class="btn btn-primary">Next →</button>
+    </footer>
+  </div>
+
+  <script src="/static/vendor/jsQR.js"></script>
+  <script src="/static/split.js"></script>
+  <script src="/static/upi.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
